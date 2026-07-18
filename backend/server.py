@@ -1,10 +1,14 @@
-from fastapi import FastAPI, APIRouter, HTTPException
-from fastapi.responses import StreamingResponse
+from fastapi import FastAPI, APIRouter, HTTPException, UploadFile, File, Header, Query
+from fastapi.responses import StreamingResponse, Response
 from dotenv import load_dotenv
 from starlette.middleware.cors import CORSMiddleware
 from motor.motor_asyncio import AsyncIOMotorClient
 import os
 import logging
+import tempfile
+import asyncio
+import requests
+import httpx
 from pathlib import Path
 from pydantic import BaseModel, Field, EmailStr, ConfigDict
 from typing import List, Optional
@@ -12,6 +16,7 @@ import uuid
 from datetime import datetime, timezone
 
 from emergentintegrations.llm.chat import LlmChat, UserMessage, TextDelta, StreamDone
+from emergentintegrations.llm.openai import OpenAISpeechToText
 
 ROOT_DIR = Path(__file__).parent
 load_dotenv(ROOT_DIR / '.env')
@@ -21,6 +26,89 @@ client = AsyncIOMotorClient(mongo_url)
 db = client[os.environ['DB_NAME']]
 
 EMERGENT_LLM_KEY = os.environ.get('EMERGENT_LLM_KEY', '')
+
+# --- Object storage (Emergent managed) ---
+STORAGE_URL = "https://integrations.emergentagent.com/objstore/api/v1/storage"
+APP_NAME = "builderbro"
+_storage_key = None
+
+
+def init_storage():
+    global _storage_key
+    if _storage_key:
+        return _storage_key
+    resp = requests.post(f"{STORAGE_URL}/init", json={"emergent_key": EMERGENT_LLM_KEY}, timeout=30)
+    resp.raise_for_status()
+    _storage_key = resp.json()["storage_key"]
+    return _storage_key
+
+
+def put_object(path: str, data: bytes, content_type: str) -> dict:
+    key = init_storage()
+    resp = requests.put(
+        f"{STORAGE_URL}/objects/{path}",
+        headers={"X-Storage-Key": key, "Content-Type": content_type},
+        data=data, timeout=120,
+    )
+    resp.raise_for_status()
+    return resp.json()
+
+
+def get_object(path: str):
+    key = init_storage()
+    resp = requests.get(f"{STORAGE_URL}/objects/{path}", headers={"X-Storage-Key": key}, timeout=60)
+    resp.raise_for_status()
+    return resp.content, resp.headers.get("Content-Type", "application/octet-stream")
+
+
+# --- Speech to text (Whisper) ---
+stt = OpenAISpeechToText(api_key=EMERGENT_LLM_KEY)
+
+# --- Email (Emergent managed Resend) ---
+EMAIL_BASE_URL = "https://integrations.emergentagent.com"
+EMERGENT_EMAIL_KEY = os.environ.get("EMERGENT_EMAIL_KEY", "")
+EMAIL_FROM_NAME = os.environ.get("EMAIL_FROM_NAME", "builderBRO")
+
+
+async def send_waitlist_email(to_email: str, name: str):
+    if not EMERGENT_EMAIL_KEY:
+        return
+    who = name.strip() or "bro"
+    html = f"""
+    <table width="100%" cellpadding="0" cellspacing="0" style="background:#000;padding:32px 0;font-family:monospace;">
+      <tr><td align="center">
+        <table width="520" cellpadding="0" cellspacing="0" style="background:#FFD200;border:4px solid #000;">
+          <tr><td style="padding:28px 32px;">
+            <div style="font-size:12px;font-weight:bold;letter-spacing:1px;color:#000;">builderBRO v3.1</div>
+            <h1 style="font-size:30px;margin:12px 0 8px;color:#000;text-transform:uppercase;">You're on the list, {who}.</h1>
+            <p style="font-size:14px;color:#000;line-height:1.6;">
+              Welcome to the crew. You'll get first dibs on new drops, connectors and launch-day tools.
+              And remember the one rule: <b>BROs don't let BROs skip launch days.</b>
+            </p>
+            <a href="https://github.com/komnsensei/builderbro" style="display:inline-block;margin-top:16px;background:#000;color:#FFD200;text-decoration:none;padding:12px 22px;font-weight:bold;text-transform:uppercase;border:3px solid #000;">
+              Star it on GitHub &rarr;
+            </a>
+            <p style="font-size:11px;color:#000;margin-top:20px;">— builderBRO, by PassionCraft</p>
+          </td></tr>
+        </table>
+      </td></tr>
+    </table>"""
+    payload = {
+        "to": [to_email],
+        "subject": "You're on the builderBRO list, bro 💪",
+        "html": html,
+        "from_name": EMAIL_FROM_NAME,
+    }
+    try:
+        async with httpx.AsyncClient(timeout=30) as client:
+            resp = await client.post(
+                f"{EMAIL_BASE_URL}/api/v1/email/send",
+                headers={"X-Email-Key": EMERGENT_EMAIL_KEY},
+                json=payload,
+            )
+        resp.raise_for_status()
+    except Exception as e:
+        logger.error(f"Waitlist email failed: {e}")
 
 app = FastAPI()
 api_router = APIRouter(prefix="/api")
@@ -46,7 +134,8 @@ class WaitlistEntry(BaseModel):
 class ChatRequest(BaseModel):
     session_id: str
     message: str
-    mode: Optional[str] = "chat"  # "chat" or "spot"
+    mode: Optional[str] = "chat"
+    client_id: Optional[str] = ""  # "chat" or "spot"
 
 
 # ----------------------------- Bro Persona -----------------------------
@@ -103,6 +192,7 @@ async def join_waitlist(input: WaitlistCreate):
         return WaitlistEntry(**{k: v for k, v in existing.items() if k != "_id"})
     entry = WaitlistEntry(email=input.email.lower(), name=input.name or "")
     await db.waitlist.insert_one(entry.model_dump())
+    asyncio.create_task(send_waitlist_email(entry.email, entry.name))
     return entry
 
 
@@ -126,7 +216,8 @@ async def chat_stream(req: ChatRequest):
     if not existing:
         title = req.message.strip()[:60] or "New build"
         await db.conversations.insert_one(
-            {"session_id": req.session_id, "title": title, "created_at": now, "updated_at": now}
+            {"session_id": req.session_id, "client_id": req.client_id or "",
+             "title": title, "created_at": now, "updated_at": now}
         )
     else:
         await db.conversations.update_one(
@@ -171,8 +262,9 @@ async def chat_history(session_id: str):
 
 
 @api_router.get("/conversations")
-async def list_conversations():
-    convs = await db.conversations.find({}, {"_id": 0}).sort("updated_at", -1).to_list(200)
+async def list_conversations(client_id: str = ""):
+    query = {"client_id": client_id} if client_id else {}
+    convs = await db.conversations.find(query, {"_id": 0}).sort("updated_at", -1).to_list(200)
     return {"conversations": convs}
 
 
@@ -181,6 +273,90 @@ async def delete_conversation(session_id: str):
     await db.conversations.delete_one({"session_id": session_id})
     await db.chat_messages.delete_many({"session_id": session_id})
     return {"ok": True}
+
+
+TEXT_TYPES = ("text/", "application/json")
+TEXT_EXT = {"txt", "md", "csv", "json", "log", "py", "js", "ts", "jsx", "tsx", "html", "css", "yml", "yaml"}
+MIME_TYPES = {
+    "jpg": "image/jpeg", "jpeg": "image/jpeg", "png": "image/png", "gif": "image/gif",
+    "webp": "image/webp", "pdf": "application/pdf", "json": "application/json",
+    "csv": "text/csv", "txt": "text/plain", "md": "text/markdown",
+}
+
+
+@api_router.post("/upload")
+async def upload(file: UploadFile = File(...)):
+    ext = (file.filename.rsplit(".", 1)[-1].lower() if "." in file.filename else "bin")
+    content_type = file.content_type or MIME_TYPES.get(ext, "application/octet-stream")
+    data = await file.read()
+    if len(data) > 15 * 1024 * 1024:
+        raise HTTPException(status_code=413, detail="File too big, bro. 15MB max.")
+    path = f"{APP_NAME}/uploads/{uuid.uuid4()}.{ext}"
+    try:
+        result = await asyncio.to_thread(put_object, path, data, content_type)
+    except Exception as e:
+        logger.exception("upload failed")
+        raise HTTPException(status_code=502, detail="Upload failed")
+
+    text_preview = ""
+    if content_type.startswith(TEXT_TYPES) or ext in TEXT_EXT:
+        try:
+            text_preview = data.decode("utf-8", errors="ignore")[:4000]
+        except Exception:
+            text_preview = ""
+
+    file_id = str(uuid.uuid4())
+    await db.files.insert_one({
+        "id": file_id,
+        "storage_path": result["path"],
+        "original_filename": file.filename,
+        "content_type": content_type,
+        "size": result.get("size", len(data)),
+        "is_deleted": False,
+        "created_at": datetime.now(timezone.utc).isoformat(),
+    })
+    return {
+        "id": file_id,
+        "filename": file.filename,
+        "content_type": content_type,
+        "size": result.get("size", len(data)),
+        "url": f"/api/files/{result['path']}",
+        "text_preview": text_preview,
+    }
+
+
+@api_router.get("/files/{path:path}")
+async def download_file(path: str):
+    record = await db.files.find_one({"storage_path": path, "is_deleted": False})
+    if not record:
+        raise HTTPException(status_code=404, detail="File not found")
+    try:
+        data, content_type = await asyncio.to_thread(get_object, path)
+    except Exception:
+        raise HTTPException(status_code=404, detail="File not found")
+    return Response(content=data, media_type=record.get("content_type", content_type))
+
+
+@api_router.post("/transcribe")
+async def transcribe(file: UploadFile = File(...)):
+    if not EMERGENT_LLM_KEY:
+        raise HTTPException(status_code=500, detail="LLM key not configured")
+    suffix = "." + (file.filename.rsplit(".", 1)[-1].lower() if "." in (file.filename or "") else "webm")
+    data = await file.read()
+    tmp_path = None
+    try:
+        with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tmp:
+            tmp.write(data)
+            tmp_path = tmp.name
+        with open(tmp_path, "rb") as audio_file:
+            resp = await stt.transcribe(file=audio_file, model="whisper-1", response_format="json")
+        return {"text": getattr(resp, "text", "") or ""}
+    except Exception as e:
+        logger.exception("transcription failed")
+        raise HTTPException(status_code=502, detail="Transcription failed")
+    finally:
+        if tmp_path and os.path.exists(tmp_path):
+            os.remove(tmp_path)
 
 
 app.include_router(api_router)
@@ -192,6 +368,15 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+
+@app.on_event("startup")
+async def startup_event():
+    try:
+        await asyncio.to_thread(init_storage)
+        logger.info("Object storage initialized")
+    except Exception as e:
+        logger.error(f"Storage init failed: {e}")
 
 
 @app.on_event("shutdown")

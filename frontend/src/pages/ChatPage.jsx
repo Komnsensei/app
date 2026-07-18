@@ -5,8 +5,11 @@ import { toast } from "sonner";
 import {
   Plus, MessageSquare, Trash2, ArrowLeft, Github, Send, Paperclip,
   Mic, Cpu, ChevronDown, Dumbbell, Sparkles, Menu, X, HardHat, Terminal,
+  Loader2, FileText, StopCircle,
 } from "lucide-react";
 import { QUIPS, GITHUB_URL } from "@/lib/broData";
+import { getClientId, getSavedSession, saveSession, clearSavedSession } from "@/lib/client";
+import Markdown from "@/components/Markdown";
 
 const API = `${process.env.REACT_APP_BACKEND_URL}/api`;
 const AVATAR = "https://static.prod-images.emergentagent.com/jobs/fe8ce98f-bafc-4389-b796-59bcff35d66c/images/91e954e8082e643d55a54060125b068adc55848cf23b389bb5aad7daa0a97951.png";
@@ -27,7 +30,7 @@ const MODELS = [
 
 export default function ChatPage() {
   const [conversations, setConversations] = useState([]);
-  const [sessionId, setSessionId] = useState(() => crypto.randomUUID());
+  const [sessionId, setSessionId] = useState(() => getSavedSession() || crypto.randomUUID());
   const [messages, setMessages] = useState([]);
   const [input, setInput] = useState("");
   const [loading, setLoading] = useState(false);
@@ -37,6 +40,14 @@ export default function ChatPage() {
   const [spot, setSpot] = useState(false);
   const [sidebar, setSidebar] = useState(false);
   const [modelOpen, setModelOpen] = useState(false);
+  const [attachments, setAttachments] = useState([]);
+  const [uploading, setUploading] = useState(false);
+  const [recording, setRecording] = useState(false);
+  const [transcribing, setTranscribing] = useState(false);
+
+  const fileInputRef = useRef(null);
+  const mediaRecorderRef = useRef(null);
+  const chunksRef = useRef([]);
 
   const scrollRef = useRef(null);
   const timerRef = useRef(null);
@@ -66,7 +77,9 @@ export default function ChatPage() {
 
   const newChat = () => {
     if (loading) return;
-    setSessionId(crypto.randomUUID());
+    const id = crypto.randomUUID();
+    setSessionId(id);
+    saveSession(id);
     setMessages([]);
     setSpot(false);
     setSidebar(false);
@@ -75,6 +88,7 @@ export default function ChatPage() {
   const openConversation = async (id) => {
     if (loading) return;
     setSessionId(id);
+    saveSession(id);
     setSidebar(false);
     try {
       const { data } = await axios.get(`${API}/chat/history/${id}`);
@@ -88,17 +102,90 @@ export default function ChatPage() {
     e.stopPropagation();
     await axios.delete(`${API}/conversations/${id}`);
     toast.success("Wiped that one, bro.");
-    if (id === sessionId) newChat();
+    if (id === sessionId) { clearSavedSession(); newChat(); }
     loadConversations();
+  };
+
+  const BACKEND = process.env.REACT_APP_BACKEND_URL;
+
+  const uploadFiles = async (fileList) => {
+    const files = Array.from(fileList || []);
+    if (!files.length) return;
+    setUploading(true);
+    for (const f of files) {
+      const fd = new FormData();
+      fd.append("file", f);
+      try {
+        const { data } = await axios.post(`${API}/upload`, fd);
+        setAttachments((a) => [...a, data]);
+      } catch (e) {
+        toast.error(`Couldn't upload ${f.name}, bro.`);
+      }
+    }
+    setUploading(false);
+    if (fileInputRef.current) fileInputRef.current.value = "";
+  };
+
+  const removeAttachment = (id) => setAttachments((a) => a.filter((x) => x.id !== id));
+
+  const toggleRecording = async () => {
+    if (recording) {
+      mediaRecorderRef.current?.stop();
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const mr = new MediaRecorder(stream);
+      chunksRef.current = [];
+      mr.ondataavailable = (e) => { if (e.data.size) chunksRef.current.push(e.data); };
+      mr.onstop = async () => {
+        setRecording(false);
+        stream.getTracks().forEach((t) => t.stop());
+        const blob = new Blob(chunksRef.current, { type: "audio/webm" });
+        setTranscribing(true);
+        try {
+          const fd = new FormData();
+          fd.append("file", blob, "voice.webm");
+          const { data } = await axios.post(`${API}/transcribe`, fd);
+          if (data.text) {
+            setInput((v) => (v ? v + " " : "") + data.text);
+            toast.success("Got it, bro.");
+          } else {
+            toast("Didn't catch that, bro.");
+          }
+        } catch (e) {
+          toast.error("Transcription flopped, bro.");
+        } finally {
+          setTranscribing(false);
+        }
+      };
+      mediaRecorderRef.current = mr;
+      mr.start();
+      setRecording(true);
+    } catch (e) {
+      toast.error("Mic access denied, bro.");
+    }
   };
 
   const send = async (text, forceMode) => {
     const content = (text ?? input).trim();
-    if (!content || loading) return;
+    if ((!content && attachments.length === 0) || loading) return;
     const mode = forceMode || (spot ? "spot" : "chat");
+
+    let payloadText = content;
+    if (attachments.length) {
+      payloadText += (content ? "\n\n" : "") + "---\nAttached files:\n" +
+        attachments.map((a) => `- ${a.filename} (${BACKEND}${a.url})`).join("\n");
+      for (const a of attachments.filter((x) => x.text_preview)) {
+        payloadText += `\n\n**${a.filename}**\n\`\`\`\n${a.text_preview}\n\`\`\``;
+      }
+    }
+
     setInput("");
+    setAttachments([]);
+    saveSession(sessionId);
     if (taRef.current) taRef.current.style.height = "auto";
-    setMessages((m) => [...m, { role: "user", content }, { role: "assistant", content: "" }]);
+    setMessages((m) => [...m, { role: "user", content: payloadText }, { role: "assistant", content: "" }]);
     setLoading(true);
     setWaiting(true);
     setQuip(QUIPS[Math.floor(Math.random() * QUIPS.length)]);
@@ -108,7 +195,7 @@ export default function ChatPage() {
       const res = await fetch(`${API}/chat/stream`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ session_id: sessionId, message: content, mode }),
+        body: JSON.stringify({ session_id: sessionId, message: payloadText, mode, client_id: clientId.current }),
       });
       const reader = res.body.getReader();
       const decoder = new TextDecoder();
@@ -293,11 +380,19 @@ export default function ChatPage() {
                   )}
                   <div
                     data-testid={`chat-msg-${m.role}`}
-                    className={`max-w-[82%] text-sm leading-relaxed px-4 py-3 border-2 whitespace-pre-wrap ${
-                      m.role === "user" ? "bg-[#FFD200] text-black border-[#FFD200]" : "bg-[#141414] text-[#e8ffe8] border-[#FFD200]"
+                    className={`max-w-[82%] text-sm leading-relaxed px-4 py-3 border-2 ${
+                      m.role === "user" ? "bg-[#FFD200] text-black border-[#FFD200] whitespace-pre-wrap" : "bg-[#141414] text-[#e8ffe8] border-[#FFD200]"
                     }`}
                   >
-                    {m.content || (waiting && i === messages.length - 1 ? <span className="text-[#7CFC00] blink">▋</span> : "")}
+                    {m.role === "assistant" ? (
+                      m.content ? (
+                        <Markdown>{m.content}</Markdown>
+                      ) : waiting && i === messages.length - 1 ? (
+                        <span className="text-[#7CFC00] blink">▋</span>
+                      ) : ""
+                    ) : (
+                      m.content
+                    )}
                   </div>
                 </div>
               ))}
@@ -331,9 +426,37 @@ export default function ChatPage() {
               </button>
               <span className="font-pixel text-[8px] text-neutral-600 uppercase">launch-day copilot</span>
             </div>
+
+            {attachments.length > 0 && (
+              <div className="flex flex-wrap gap-2 mb-2" data-testid="attachment-list">
+                {attachments.map((a) => (
+                  <span key={a.id} data-testid={`attachment-${a.id}`} className="flex items-center gap-1.5 bg-[#141414] border-2 border-[#FFD200] px-2 py-1 text-xs max-w-[220px]">
+                    <FileText className="w-3.5 h-3.5 text-[#FFD200] shrink-0" />
+                    <span className="truncate">{a.filename}</span>
+                    <button onClick={() => removeAttachment(a.id)} data-testid={`attachment-remove-${a.id}`} className="hover:text-[#FF3366]"><X className="w-3.5 h-3.5" /></button>
+                  </span>
+                ))}
+              </div>
+            )}
+
+            <input
+              ref={fileInputRef}
+              type="file"
+              multiple
+              className="hidden"
+              data-testid="file-input"
+              onChange={(e) => uploadFiles(e.target.files)}
+            />
+
             <div className="flex items-end gap-2 bg-[#141414] border-3 border-[#FFD200] p-2">
-              <button data-testid="attach-btn" onClick={() => toast("Uploads land in a future drop, bro.")} className="p-2 text-neutral-400 hover:text-[#FFD200]">
-                <Paperclip className="w-5 h-5" />
+              <button
+                data-testid="attach-btn"
+                onClick={() => fileInputRef.current?.click()}
+                disabled={uploading}
+                className="p-2 text-neutral-400 hover:text-[#FFD200] disabled:opacity-50"
+                title="Attach files"
+              >
+                {uploading ? <Loader2 className="w-5 h-5 animate-spin" /> : <Paperclip className="w-5 h-5" />}
               </button>
               <textarea
                 ref={taRef}
@@ -342,16 +465,22 @@ export default function ChatPage() {
                 value={input}
                 onChange={autoGrow}
                 onKeyDown={onKey}
-                placeholder={spot ? "Tell the bro what you're shipping..." : "Message builderBRO..."}
+                placeholder={transcribing ? "Transcribing your voice, bro..." : spot ? "Tell the bro what you're shipping..." : "Message builderBRO..."}
                 className="flex-1 bg-transparent resize-none outline-none text-sm py-2 placeholder:text-neutral-600 max-h-40"
               />
-              <button data-testid="mic-btn" onClick={() => toast("Voice is warming up, bro.")} className="p-2 text-neutral-400 hover:text-[#FFD200]">
-                <Mic className="w-5 h-5" />
+              <button
+                data-testid="mic-btn"
+                onClick={toggleRecording}
+                disabled={transcribing}
+                className={`p-2 disabled:opacity-50 ${recording ? "text-[#FF3366]" : "text-neutral-400 hover:text-[#FFD200]"}`}
+                title={recording ? "Stop recording" : "Record voice"}
+              >
+                {transcribing ? <Loader2 className="w-5 h-5 animate-spin" /> : recording ? <StopCircle className="w-5 h-5 animate-pulse" /> : <Mic className="w-5 h-5" />}
               </button>
               <button
                 data-testid="chat-send-btn"
                 onClick={() => send()}
-                disabled={loading || !input.trim()}
+                disabled={loading || (!input.trim() && attachments.length === 0)}
                 className="bg-[#FFD200] text-black p-2.5 border-2 border-black disabled:opacity-40 hover:brightness-105"
               >
                 {loading ? <Sparkles className="w-5 h-5 animate-spin" /> : <Send className="w-5 h-5" strokeWidth={2.5} />}

@@ -1,0 +1,50 @@
+{
+  "summary": "Tested P1 (session persistence, markdown rendering) + P2 (upload, whisper transcribe, waitlist Resend email) + regression. Backend is solid: all 6 new pytest cases pass (upload text/binary + download roundtrip, transcribe endpoint wired correctly returning 502 on bad audio, waitlist 200 on new email, chat client_id conversation isolation). Landing/waitlist regression also works. However, the FRONTEND /chat page has a CRITICAL bug that fully breaks chat sending: ChatPage.jsx line 198 references `clientId.current` but `clientId` is never declared (getClientId is imported but never invoked). Every send() throws a ReferenceError and lands in the catch, showing 'Bro, the connection snapped mid-rep. Hit send again.' — so markdown rendering, session persistence, and attachment-send-through cannot be validated end-to-end until this is fixed. Additionally the History sidebar's loadConversations() does NOT pass client_id so it leaks conversations across browsers, and no useEffect reloads chat history for the saved session on mount so the reload-restores-conversation P1 behaviour does not actually work. Waitlist email send is silently failing at Resend with 422 (endpoint still returns 200 because error is swallowed).",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "POST /api/waitlist (async send_waitlist_email)", "issue": "Resend call returns 422 Unprocessable from https://integrations.emergentagent.com/api/v1/email/send — error is caught so /api/waitlist still returns 200, but NO confirmation email is actually delivered. Backend logs: `Waitlist email failed: Client error '422 unknown' for url ...`. Likely payload shape mismatch (e.g. from field, html vs body key, missing subject key or wrong header name). Needs playbook/spec check for the managed Resend integration."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "ChatPage.jsx send()", "issue": "`client_id: clientId.current` — `clientId` is not defined anywhere in the component. Throws ReferenceError before fetch() executes; the SSE call never leaves the browser. This falls into the catch block and renders 'Bro, the connection snapped mid-rep. Hit send again.' as the assistant message. Blocks ALL new chat sends on the console.", "selector": "[data-testid=\"chat-send-btn\"]", "priority": "CRITICAL"}
+    ],
+    "integration_issues": [
+      {"flow": "Chat session persistence (P1) on /chat reload", "issue": "sessionId is initialised from getSavedSession() but there is NO useEffect that calls GET /api/chat/history/<sessionId> on mount. After reload, messages stays []. So the 'restored from localStorage' promise doesn't take effect — empty state is shown even when a saved bro_session_id exists.", "affected_selectors": ["[data-testid=\"chat-msg-assistant\"]", "[data-testid=\"chat-msg-user\"]"]},
+      {"flow": "History sidebar per-browser isolation", "issue": "loadConversations() calls GET /api/conversations WITHOUT client_id param, so every browser sees every conversation ever created. Also getClientId() is imported but never called → bro_client_id is never written to localStorage, and chat/stream POST never sends a client_id anyway (see clientId.current bug above). Net: the client_id feature is inert on the frontend even though the backend supports it (verified via pytest).", "affected_selectors": ["[data-testid^=\"conv-\"]"]},
+      {"flow": "Voice input (P2)", "issue": "Could not fully validate because chat send is broken; the mic button itself DOES toggle to recording state on click (StopCircle icon shows), so wiring looks OK. Transcribe backend endpoint verified separately.", "affected_selectors": ["[data-testid=\"mic-btn\"]"]}
+    ],
+    "design_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_p1_p2.py",
+    "/app/backend/tests/backend_test.py",
+    "/app/test_reports/pytest/pytest_p1_p2.xml"
+  ],
+  "action_items": [
+    "URGENT: In /app/frontend/src/pages/ChatPage.jsx, define the client id (e.g. `const clientId = useRef(getClientId());` at the top of the component) so `clientId.current` resolves. This one fix unblocks the entire /chat page.",
+    "Add a useEffect on mount that, if getSavedSession() returned a stored id, calls GET /api/chat/history/<sessionId> and populates messages — this delivers the P1 reload persistence promised in the review.",
+    "Update loadConversations() to pass `{ params: { client_id: clientId.current } }` so the History sidebar is per-browser (matches the backend filter that already works).",
+    "Investigate the Resend 422 error for /api/waitlist confirmation email. Enable full response body logging (currently only status is logged) and validate payload shape against the Emergent managed Resend spec; without this, no confirmation emails actually go out even though the endpoint returns 200."
+  ],
+  "critical_code_review_comments": [
+    "ChatPage.jsx: `clientId.current` is used but never declared — a plain ReferenceError shipped to production. Add `const clientId = useRef(getClientId());`.",
+    "ChatPage.jsx: no history-load effect for the restored sessionId means P1 persistence is effectively cosmetic — the sessionId is remembered but the transcript isn't fetched.",
+    "ChatPage.jsx: loadConversations() ignores client_id, undermining the per-browser isolation contract added on the backend.",
+    "server.py send_waitlist_email: swallows Resend errors with only status-line logging. Log resp.text on failure so future 4xx payload problems can be diagnosed quickly. Also consider raising the error to a monitored channel — silent email failures on a waitlist are hard to notice.",
+    "server.py /api/upload: text_preview is decoded even for very large text files (up to 15MB) — the [:4000] slice mitigates it but decode('utf-8', errors='ignore') on multi-MB payloads still allocates the full string. Slice bytes first: `data[:4000].decode(...)`.",
+    "server.py /api/transcribe: except clause catches everything and raises 502 — good, but any storage-write / cleanup errors also become 502; consider a dedicated error class for whisper vs io.",
+    "Nice-to-have: dependency on `requests` (sync) inside async put_object/get_object is fine because they're wrapped in asyncio.to_thread, but a native async httpx client would keep the stack uniform."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_p1_p2.py"
+  ],
+  "success_rate": {"backend": "100%", "frontend": "40%"},
+  "test_credentials": "N/A - no auth. Live EMERGENT_LLM_KEY + EMERGENT_EMAIL_KEY already in /app/backend/.env.",
+  "seed_data_creation": "Test upload objects (TEST_hello.js, TEST_dot.png) written to object storage under builderbro/uploads/<uuid>.<ext>. Storage has no delete API (soft-delete only), so those objects remain in the bucket. Test waitlist entry (test_<uuid>@example.com) inserted. Test chat conversation with client_id was deleted after assertion.",
+  "retest_needed": true,
+  "main_agent_can_self_test": true,
+  "context_for_next_testing_agent": "Root cause of the frontend 'connection snapped' behaviour is a ReferenceError on `clientId.current` at ChatPage.jsx:198 — verified by (a) grep showing no declaration of clientId, (b) `bro_client_id` never getting written to localStorage in the browser, (c) getClientId being imported but unused. Fix that line first, then re-test markdown pre/ul rendering, session-reload persistence (needs a new useEffect too), and attachment-send-through. Backend P1/P2 tests are covered by /app/backend/tests/test_p1_p2.py — no changes needed there. Also note the waitlist confirmation email silently fails at Resend with 422 — endpoint returns 200 so basic tests pass, but the email never lands.",
+  "rca of the issue": "Frontend /chat send is broken because clientId is referenced without being declared. Line 11 imports getClientId from lib/client but no `useRef(getClientId())` / `useState(getClientId())` is defined, yet line 198 dereferences `clientId.current`. Reproduction: open /chat, type any message, click send. Observed: no network request to /api/chat/stream is made; the message is immediately replaced by the fallback text. Mitigation: add `const clientId = useRef(getClientId());` near the other refs (fileInputRef, taRef) and re-verify. This will simultaneously fix per-browser isolation of new conversations because chat/stream will finally receive a client_id."
+}
