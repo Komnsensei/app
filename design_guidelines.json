@@ -1,0 +1,102 @@
+{
+  "theme": "Neobrutalism Construction Site",
+  "vibe": "Bold & playful 'bro' energy. Construction yellow, white backgrounds with black defining the yellow. Lego/Minecraft pixelated motif. 'Johnny Bravo' knock-off attitude. Tagline: 'BROs don't let BROs skip launch days'. High-energy, loud, and confident.",
+  "typography": {
+    "primary_heading": "Anton",
+    "primary_heading_backup": "Bebas Neue",
+    "body": "JetBrains Mono",
+    "body_backup": "Space Mono",
+    "instructions": "Use Anton for all large headers (H1, H2, Marquee) to give it that chunky, loud, 'bro' energy. Use JetBrains Mono for body text, chat text, and code blocks to maintain the terminal-first CLI connection. Headings should be uppercase."
+  },
+  "colors": {
+    "primary": "#FFD200",
+    "primary_foreground": "#000000",
+    "background": "#FFFFFF",
+    "foreground": "#000000",
+    "card": "#FFFFFF",
+    "card_foreground": "#000000",
+    "border": "#000000",
+    "destructive": "#FF3366",
+    "destructive_foreground": "#FFFFFF",
+    "muted": "#F3F4F6",
+    "muted_foreground": "#4B5563",
+    "instructions": "Rely heavily on the contrast between #FFD200 (Construction Yellow), #FFFFFF (White), and #000000 (Black). Do not use soft grays for structure, use 4px solid black lines."
+  },
+  "surface_and_components": {
+    "style": "Neobrutalism",
+    "borders": "border-4 border-black",
+    "shadows": "shadow-[8px_8px_0px_0px_rgba(0,0,0,1)]",
+    "hover_state": "hover:translate-x-[2px] hover:translate-y-[2px] hover:shadow-[6px_6px_0px_0px_rgba(0,0,0,1)] transition-all",
+    "radius": "rounded-none",
+    "chat_window": "Must look like a neo-brutalist terminal. Black background inside the chat area, with green or white mono text, surrounded by a thick yellow and black border. Include a 'thinking/working' collapsible context dropdown, timers/waiting states, and a 'Bromance' abilities menu.",
+    "buttons": "Thick black borders, yellow or white background, heavy drop shadow. Uppercase text, bold."
+  },
+  "sections_blueprint": [
+    {
+      "name": "Sticky Nav",
+      "layout": "Flexbox between. Solid white background (NO transparency), thick border-b-4 border-black. Links to features, chat, github.",
+      "components": ["Logo (text: builderBRO)", "Navigation Links", "GitHub CTA Button"]
+    },
+    {
+      "name": "Kinetic Hero",
+      "layout": "Massive typography, yellow background or large yellow shapes. 'Johnny Bravo' style mascot presence (can use stylized blocks or image placeholder styled playfully). Masked line-by-line text reveal for H1.",
+      "content": "H1: THE AI AGENT FOR BROS WHO BUILD. Subtext: Terminal-first local AI agent CLI + optional web UI.",
+      "components": ["Hero Text", "Framer Motion reveals", "Primary CTA (Try Chat)"]
+    },
+    {
+      "name": "Editorial Marquee",
+      "layout": "Full width, border-y-4 border-black, yellow background. Infinite slow horizontal scroll.",
+      "content": "BROs don't let BROs skip launch days • builderBRO v3.1 • ",
+      "components": ["react-fast-marquee"]
+    },
+    {
+      "name": "Features Manifesto",
+      "layout": "Bento grid or numbered chapters. Large numbers (01, 02, 03) in construction yellow.",
+      "content": "1. CLI Chat Agent (Memory/History) 2. Build Wizard (Scaffold projects) 3. Automation Helpers (Telegram bridge, Auto-pilot)",
+      "components": ["Grid Layout", "Neobrutalist Cards"]
+    },
+    {
+      "name": "Live BRO Chat (Embedded App)",
+      "layout": "Container with max-w-4xl mx-auto, styled as a chunky terminal/chat window interface.",
+      "content": "Interactive chat mockup. Include 'abilities/functions' menu, storage, instructions, quips, collapsible 'thinking/working' dropdown.",
+      "components": ["Shadcn UI (Input, ScrollArea, DropdownMenu, Collapsible) - all customized with neobrutalism borders"]
+    },
+    {
+      "name": "Bromance Skill-Connectors",
+      "layout": "Registry showcase grid. Logos or icons of skills (MCP servers, LLM providers, Tunnels, Agents).",
+      "components": ["Icon Grid", "Hover animations (lift and shadow change)"]
+    },
+    {
+      "name": "Waitlist & GitHub Install",
+      "layout": "Two columns. Left: Waitlist Email Signup. Right: GitHub code block.",
+      "content": "CTA: github.com/komnsensei/builderbro",
+      "components": ["Shadcn Form/Input", "Mock Code Block (black bg, yellow syntax)"]
+    }
+  ],
+  "motion_and_libraries": {
+    "scrolling": "Lenis (smooth scrolling)",
+    "animations": "Framer Motion (spring animations, hard snaps, stiffness: 200, damping: 15)",
+    "marquee": "react-fast-marquee",
+    "icons": "lucide-react or @phosphor-icons/react (thick weight)"
+  },
+  "images": {
+    "mascot_inspiration": {
+      "url": "https://images.pexels.com/photos/8365839/pexels-photo-8365839.jpeg",
+      "description": "Lego builder figures to represent the pixelated/blocky builder motif"
+    },
+    "construction_vibe": {
+      "url": "https://images.pexels.com/photos/14484352/pexels-photo-14484352.jpeg",
+      "description": "Yellow tractor construction site for background or bento box image"
+    }
+  },
+  "UNIVERSAL_GUIDELINES_FOR_MAIN_AGENT": [
+    "CRITICAL: Use ONLY React JS (.js or .jsx). Do NOT use TypeScript (.tsx or .ts).",
+    "CRITICAL: ALL interactive elements (buttons, links, inputs) MUST have a `data-testid` attribute (e.g., data-testid='hero-cta-button').",
+    "CRITICAL: NO transparent backgrounds for overlays, navbars, or dropdowns. Everything must have a solid background (white or yellow) to hide content scrolling underneath, reinforced with thick borders.",
+    "Do NOT apply global transitions like `transition: all` in CSS. Use specific tailwind classes.",
+    "Use pure HTML + Tailwind for marketing section layouts (hero, features).",
+    "Use Shadcn UI components for the chat application logic (Dropdown, ScrollArea, Input, Form) but OVERRIDE their default styles heavily to match the Neobrutalist 'bro' theme (remove rounded corners, add 4px black borders, add hard shadows).",
+    "Do not use generic 'Vercel' minimalist styles. Break the AI default look. Make it loud, bold, and heavily contrasted.",
+    "Use 'sonner' for toast notifications (e.g., 'Added to waitlist!', 'Repo cloned!')."
+  ]
+}
