@@ -22,3 +22,11 @@ export function saveSession(id) {
 export function clearSavedSession() {
   localStorage.removeItem(SESSION_KEY);
 }
+
+const MODEL_KEY = "bro_model";
+export function getModel() {
+  return localStorage.getItem(MODEL_KEY) || "gpt-5.4";
+}
+export function saveModel(id) {
+  if (id) localStorage.setItem(MODEL_KEY, id);
+}

@@ -108,7 +108,8 @@ async def send_waitlist_email(to_email: str, name: str):
             )
         resp.raise_for_status()
     except Exception as e:
-        logger.error(f"Waitlist email failed: {e}")
+        body = getattr(getattr(e, "response", None), "text", "")
+        logger.error(f"Waitlist email failed: {e} :: {body}")
 
 app = FastAPI()
 api_router = APIRouter(prefix="/api")
@@ -135,7 +136,16 @@ class ChatRequest(BaseModel):
     session_id: str
     message: str
     mode: Optional[str] = "chat"
-    client_id: Optional[str] = ""  # "chat" or "spot"
+    client_id: Optional[str] = ""
+    model: Optional[str] = "gpt-5.4"
+
+
+# id -> (provider, model_name). All three are live and selectable.
+MODEL_MAP = {
+    "gpt-5.4": ("openai", "gpt-5.4"),
+    "claude-sonnet-4-6": ("anthropic", "claude-sonnet-4-6"),
+    "gemini-3.1-pro": ("gemini", "gemini-3.1-pro-preview"),
+}  # "chat" or "spot"
 
 
 # ----------------------------- Bro Persona -----------------------------
@@ -161,7 +171,7 @@ The user told you what they're shipping. Act like their gym spotter for shipping
 3. End with a short spotter line pushing them to ship TODAY. Keep the whole thing scannable."""
 
 
-async def build_chat(session_id: str, mode: str) -> LlmChat:
+async def build_chat(session_id: str, mode: str, model: str = "gpt-5.4") -> LlmChat:
     persona = SPOT_PERSONA if mode == "spot" else BASE_PERSONA
     # Replay recent history into the system message (library history is per-instance/in-memory).
     history = await db.chat_messages.find(
@@ -172,11 +182,12 @@ async def build_chat(session_id: str, mode: str) -> LlmChat:
             f"{'USER' if m['role'] == 'user' else 'BRO'}: {m['content']}" for m in history[-20:]
         )
         persona += f"\n\nCONVERSATION SO FAR (for context):\n{transcript}"
+    provider, model_name = MODEL_MAP.get(model, MODEL_MAP["gpt-5.4"])
     return LlmChat(
         api_key=EMERGENT_LLM_KEY,
         session_id=session_id,
         system_message=persona,
-    ).with_model("openai", "gpt-5.4")
+    ).with_model(provider, model_name)
 
 
 # ----------------------------- Routes -----------------------------
@@ -223,7 +234,7 @@ async def chat_stream(req: ChatRequest):
         await db.conversations.update_one(
             {"session_id": req.session_id}, {"$set": {"updated_at": now}}
         )
-    chat = await build_chat(req.session_id, req.mode or "chat")
+    chat = await build_chat(req.session_id, req.mode or "chat", req.model or "gpt-5.4")
 
     async def event_generator():
         collected = []

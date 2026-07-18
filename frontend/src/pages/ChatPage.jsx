@@ -5,10 +5,11 @@ import { toast } from "sonner";
 import {
   Plus, MessageSquare, Trash2, ArrowLeft, Github, Send, Paperclip,
   Mic, Cpu, ChevronDown, Dumbbell, Sparkles, Menu, X, HardHat, Terminal,
-  Loader2, FileText, StopCircle,
+  Loader2, FileText, StopCircle, Settings, Check, Zap,
 } from "lucide-react";
 import { QUIPS, GITHUB_URL } from "@/lib/broData";
 import { getClientId, getSavedSession, saveSession, clearSavedSession } from "@/lib/client";
+import { getModel, saveModel } from "@/lib/client";
 import Markdown from "@/components/Markdown";
 
 const API = `${process.env.REACT_APP_BACKEND_URL}/api`;
@@ -23,9 +24,9 @@ const SUGGESTIONS = [
 ];
 
 const MODELS = [
-  { id: "gpt-5.4", label: "builderBRO · gpt-5.4", active: true },
-  { id: "soon-1", label: "bro-turbo (soon)", active: false },
-  { id: "soon-2", label: "bro-heavy (soon)", active: false },
+  { id: "gpt-5.4", label: "builderBRO", provider: "OpenAI", sub: "gpt-5.4", blurb: "The all-rounder. Fast, sharp, ships clean code." },
+  { id: "claude-sonnet-4-6", label: "bro-sonnet", provider: "Anthropic", sub: "claude-sonnet-4.6", blurb: "The craftsman. Deep reasoning + long context." },
+  { id: "gemini-3.1-pro", label: "bro-gemini", provider: "Google", sub: "gemini-3.1 pro", blurb: "The heavy lifter. Big brain for big builds." },
 ];
 
 export default function ChatPage() {
@@ -40,6 +41,8 @@ export default function ChatPage() {
   const [spot, setSpot] = useState(false);
   const [sidebar, setSidebar] = useState(false);
   const [modelOpen, setModelOpen] = useState(false);
+  const [model, setModel] = useState(() => getModel());
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const [attachments, setAttachments] = useState([]);
   const [uploading, setUploading] = useState(false);
   const [recording, setRecording] = useState(false);
@@ -53,10 +56,11 @@ export default function ChatPage() {
   const timerRef = useRef(null);
   const quipRef = useRef(null);
   const taRef = useRef(null);
+  const clientId = useRef(getClientId());
 
   const loadConversations = useCallback(async () => {
     try {
-      const { data } = await axios.get(`${API}/conversations`);
+      const { data } = await axios.get(`${API}/conversations`, { params: { client_id: clientId.current } });
       setConversations(data.conversations || []);
     } catch (e) {
       /* ignore */
@@ -64,6 +68,21 @@ export default function ChatPage() {
   }, []);
 
   useEffect(() => { loadConversations(); }, [loadConversations]);
+
+  // Restore the last open conversation on reload (P1 persistence).
+  useEffect(() => {
+    const saved = getSavedSession();
+    if (!saved) return;
+    (async () => {
+      try {
+        const { data } = await axios.get(`${API}/chat/history/${saved}`);
+        if (data.messages?.length) {
+          setMessages(data.messages.map((m) => ({ role: m.role, content: m.content })));
+        }
+      } catch (e) { /* ignore */ }
+    })();
+  }, []);
+
   useEffect(() => {
     scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight, behavior: "smooth" });
   }, [messages, waiting]);
@@ -107,6 +126,21 @@ export default function ChatPage() {
   };
 
   const BACKEND = process.env.REACT_APP_BACKEND_URL;
+
+  const chooseModel = (id) => { setModel(id); saveModel(id); setModelOpen(false); };
+
+  const clearAllHistory = async () => {
+    try {
+      await Promise.all(conversations.map((c) => axios.delete(`${API}/conversations/${c.session_id}`)));
+    } catch (e) { /* ignore */ }
+    clearSavedSession();
+    setConversations([]);
+    setSettingsOpen(false);
+    newChat();
+    toast.success("History wiped clean, bro.");
+  };
+
+  const currentModel = MODELS.find((m) => m.id === model) || MODELS[0];
 
   const uploadFiles = async (fileList) => {
     const files = Array.from(fileList || []);
@@ -195,7 +229,7 @@ export default function ChatPage() {
       const res = await fetch(`${API}/chat/stream`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ session_id: sessionId, message: payloadText, mode, client_id: clientId.current }),
+        body: JSON.stringify({ session_id: sessionId, message: payloadText, mode, client_id: clientId.current, model }),
       });
       const reader = res.body.getReader();
       const decoder = new TextDecoder();
@@ -321,19 +355,21 @@ export default function ChatPage() {
                 onClick={() => setModelOpen((o) => !o)}
                 className="flex items-center gap-2 bg-[#141414] border-3 border-[#FFD200] px-3 py-1.5 text-sm font-bold"
               >
-                <Cpu className="w-4 h-4 text-[#FFD200]" /> gpt-5.4
+                <Cpu className="w-4 h-4 text-[#FFD200]" /> {currentModel.sub}
                 <ChevronDown className={`w-4 h-4 transition-transform ${modelOpen ? "rotate-180" : ""}`} />
               </button>
               {modelOpen && (
-                <div className="absolute top-full mt-2 w-56 bg-[#0a0a0a] border-3 border-[#FFD200] z-30" data-testid="model-menu">
+                <div className="absolute top-full mt-2 w-64 bg-[#0a0a0a] border-3 border-[#FFD200] z-30" data-testid="model-menu">
                   {MODELS.map((m) => (
-                    <div
+                    <button
                       key={m.id}
-                      className={`px-3 py-2.5 text-xs border-b-2 border-neutral-800 last:border-0 flex items-center justify-between ${m.active ? "text-white" : "text-neutral-600"}`}
+                      data-testid={`model-option-${m.id}`}
+                      onClick={() => chooseModel(m.id)}
+                      className={`w-full text-left px-3 py-2.5 text-xs border-b-2 border-neutral-800 last:border-0 flex items-center justify-between hover:bg-[#FFD200]/10 ${m.id === model ? "text-[#FFD200]" : "text-white"}`}
                     >
-                      {m.label}
-                      {m.active && <span className="w-2 h-2 bg-[#7CFC00]" />}
-                    </div>
+                      <span><span className="font-bold">{m.label}</span> <span className="text-neutral-500">· {m.sub}</span></span>
+                      {m.id === model && <Check className="w-4 h-4" />}
+                    </button>
                   ))}
                 </div>
               )}
@@ -344,7 +380,17 @@ export default function ChatPage() {
               </span>
             )}
           </div>
-          <span className="font-pixel text-[8px] text-neutral-500 uppercase hidden sm:block">v3.1 console</span>
+          <div className="flex items-center gap-3">
+            <span className="font-pixel text-[8px] text-neutral-500 uppercase hidden sm:block">v3.1 console</span>
+            <button
+              data-testid="settings-btn"
+              onClick={() => setSettingsOpen(true)}
+              className="p-2 border-2 border-[#FFD200] text-white hover:bg-[#FFD200] hover:text-black transition-colors"
+              title="Console settings"
+            >
+              <Settings className="w-4 h-4" />
+            </button>
+          </div>
         </header>
 
         {/* Messages / empty */}
@@ -492,6 +538,71 @@ export default function ChatPage() {
           </div>
         </div>
       </div>
+
+      {settingsOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4" data-testid="settings-panel">
+          <div className="absolute inset-0 bg-black/75" onClick={() => setSettingsOpen(false)} />
+          <div className="relative w-full max-w-lg bg-[#0a0a0a] border-4 border-[#FFD200] pixel-box max-h-[85vh] overflow-y-auto">
+            <div className="flex items-center justify-between px-5 py-4 border-b-4 border-[#FFD200] sticky top-0 bg-[#0a0a0a]">
+              <h2 className="font-pixel text-xs text-[#FFD200] uppercase flex items-center gap-2">
+                <Settings className="w-4 h-4" /> Console Settings
+              </h2>
+              <button data-testid="settings-close" onClick={() => setSettingsOpen(false)} className="hover:text-[#FFD200]">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <div className="p-5 space-y-7">
+              <div>
+                <p className="font-pixel text-[9px] uppercase text-neutral-400 mb-3">Model · pick your bro</p>
+                <div className="space-y-2">
+                  {MODELS.map((m) => (
+                    <button
+                      key={m.id}
+                      data-testid={`settings-model-${m.id}`}
+                      onClick={() => { setModel(m.id); saveModel(m.id); toast.success(`Switched to ${m.label}, bro.`); }}
+                      className={`w-full text-left border-3 p-3 flex items-start gap-3 transition-colors ${m.id === model ? "border-[#FFD200] bg-[#FFD200]/10" : "border-neutral-700 hover:border-[#FFD200]"}`}
+                    >
+                      <Cpu className={`w-5 h-5 mt-0.5 shrink-0 ${m.id === model ? "text-[#FFD200]" : "text-neutral-500"}`} />
+                      <div className="flex-1 min-w-0">
+                        <div className="text-sm font-bold flex flex-wrap items-center gap-x-2">
+                          {m.label}
+                          <span className="text-[10px] text-neutral-500 font-normal">{m.provider} · {m.sub}</span>
+                        </div>
+                        <div className="text-xs text-neutral-400 mt-0.5">{m.blurb}</div>
+                      </div>
+                      {m.id === model && <Check className="w-5 h-5 text-[#FFD200] shrink-0" />}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div>
+                <p className="font-pixel text-[9px] uppercase text-neutral-400 mb-3">Launch mode</p>
+                <button
+                  data-testid="settings-spot-toggle"
+                  onClick={() => setSpot((s) => !s)}
+                  className={`w-full flex items-center justify-between border-3 p-3 transition-colors ${spot ? "border-[#FF3366] bg-[#FF3366]/10" : "border-neutral-700 hover:border-[#FFD200]"}`}
+                >
+                  <span className="flex items-center gap-2 text-sm font-bold"><Dumbbell className="w-4 h-4" /> SPOT ME mode</span>
+                  <span className={`text-xs font-bold uppercase px-2 py-1 border-2 ${spot ? "border-[#FF3366] text-[#FF3366]" : "border-neutral-600 text-neutral-500"}`}>{spot ? "ON" : "OFF"}</span>
+                </button>
+                <p className="text-[11px] text-neutral-500 mt-2">When on, the bro treats every message as launch-day prep and hypes you up with a checklist.</p>
+              </div>
+
+              <div>
+                <p className="font-pixel text-[9px] uppercase text-neutral-400 mb-3">Danger zone</p>
+                <button
+                  data-testid="settings-clear-history"
+                  onClick={clearAllHistory}
+                  className="w-full flex items-center justify-center gap-2 border-3 border-[#FF3366] text-[#FF3366] p-3 text-sm font-bold uppercase hover:bg-[#FF3366] hover:text-white transition-colors"
+                >
+                  <Trash2 className="w-4 h-4" /> Wipe all my history
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

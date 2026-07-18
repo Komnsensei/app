@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="2" failures="0" skipped="0" tests="11" time="12.584" timestamp="2026-07-18T14:41:53.949395+00:00" hostname="agent-env-b5727627-4b12-4c1d-a84a-1416f8f91fc6"><testcase classname="" name="tests.test_p1_p2" time="0.000"><error message="collection failure">backend/tests/test_p1_p2.py:17: in &lt;module&gt;
+    BASE_URL = os.environ["REACT_APP_BACKEND_URL"].rstrip("/")
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+&lt;frozen os&gt;:679: in __getitem__
+    ???
+E   KeyError: 'REACT_APP_BACKEND_URL'</error><error message="collection failure">backend/tests/test_p1_p2.py:17: in &lt;module&gt;
+    BASE_URL = os.environ["REACT_APP_BACKEND_URL"].rstrip("/")
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+&lt;frozen os&gt;:679: in __getitem__
+    ???
+E   KeyError: 'REACT_APP_BACKEND_URL'</error></testcase><testcase classname="tests.backend_test.TestChatStream" name="test_chat_mode_streams_tokens_and_done" time="1.369" /><testcase classname="tests.backend_test.TestWaitlist" name="test_join_waitlist_creates_entry" time="0.185" /><testcase classname="tests.backend_test.TestWaitlist" name="test_join_waitlist_dedupes_same_email" time="0.050" /><testcase classname="tests.backend_test.TestWaitlist" name="test_waitlist_count_is_numeric" time="0.047" /><testcase classname="tests.backend_test.TestWaitlist" name="test_join_waitlist_rejects_invalid_email" time="0.047" /><testcase classname="tests.backend_test.TestHealth" name="test_root" time="0.048" /><testcase classname="tests.backend_test.TestChatStream" name="test_spot_mode_streams_checklist" time="8.344" /><testcase classname="tests.backend_test.TestConversationsAndHistory" name="test_conversation_and_history_created" time="1.716" /><testcase classname="tests.backend_test.TestConversationsAndHistory" name="test_delete_conversation_removes_it_and_messages" time="0.671" /></testsuite></testsuites>
