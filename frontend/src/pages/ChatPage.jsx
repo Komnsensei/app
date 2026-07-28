@@ -332,8 +332,8 @@ export default function ChatPage() {
         </div>
 
         <div className="border-t-4 border-[#FFD200] p-3 flex items-center justify-between text-xs">
-          <Link to="/" className="flex items-center gap-1.5 hover:text-[#FFD200]" data-testid="back-to-site">
-            <ArrowLeft className="w-4 h-4" /> Back to site
+          <Link to="/suite" className="flex items-center gap-1.5 hover:text-[#FFD200]" data-testid="chat-to-suite">
+            <ArrowLeft className="w-4 h-4" /> The Suite
           </Link>
           <a href={GITHUB_URL} target="_blank" rel="noreferrer" className="hover:text-[#FFD200]" data-testid="sidebar-github">
             <Github className="w-4 h-4" />

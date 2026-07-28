@@ -7,6 +7,7 @@ import { scrollToId } from "@/lib/scroll";
 const links = [
   { label: "Manifesto", id: "features" },
   { label: "Try the BRO", id: "chat" },
+  { label: "The Suite", id: "suite" },
   { label: "Connectors", id: "connectors" },
   { label: "Get In", id: "waitlist" },
 ];
@@ -26,6 +27,10 @@ export default function Navbar() {
     setOpen(false);
     if (id === "chat") {
       navigate("/chat");
+      return;
+    }
+    if (id === "suite") {
+      navigate("/suite");
       return;
     }
     scrollToId(id);

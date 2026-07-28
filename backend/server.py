@@ -372,6 +372,9 @@ async def transcribe(file: UploadFile = File(...)):
 
 app.include_router(api_router)
 
+from suite import suite_router
+app.include_router(suite_router)
+
 app.add_middleware(
     CORSMiddleware,
     allow_credentials=True,

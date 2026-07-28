@@ -3,6 +3,7 @@ import { BrowserRouter, Routes, Route } from "react-router-dom";
 import { Toaster } from "sonner";
 import Landing from "@/pages/Landing";
 import ChatPage from "@/pages/ChatPage";
+import Suite from "@/pages/Suite";
 
 function App() {
   return (
@@ -25,6 +26,7 @@ function App() {
         <Routes>
           <Route path="/" element={<Landing />} />
           <Route path="/chat" element={<ChatPage />} />
+          <Route path="/suite" element={<Suite />} />
         </Routes>
       </BrowserRouter>
     </div>
